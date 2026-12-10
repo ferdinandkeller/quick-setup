@@ -3,9 +3,9 @@
 # Quick Setup: macOS developer environment
 #
 # Made for a freshly set up Mac. Asks a few questions up front, installs everything unattended
-# (including the dotfiles repo, cloned to ~/dotfiles and linked with stow), then writes your name,
-# email and GitHub SSH keys (picked in 1Password) straight into the dotfiles clone.
-# Re-running pulls the dotfiles and is how you change your name, email or keys.
+# (including a copy of the dotfiles repo in ~/dotfiles, linked with stow), then writes your name,
+# email and GitHub SSH keys (picked in 1Password) straight into that copy: it's yours from then on.
+# Re-running is how you change your name, email or keys.
 #
 # Written for macOS's /bin/bash 3.2: no associative arrays, no ${var,,}, no mapfile.
 set -uo pipefail
@@ -126,6 +126,12 @@ ask EMAIL "GitHub email" "$CURRENT_EMAIL" "john.doe@example.com"
 IS_YUZU=0
 ask_yn "Are you part of Yuzu?" y && IS_YUZU=1
 
+# only for a new copy of the dotfiles: an existing ~/dotfiles is left as it is
+VERSION_DOTFILES=0
+if [ ! -d "$DOTFILES_DIR" ]; then
+  ask_yn "Track the changes you make to your config files (~/dotfiles) with git?" y && VERSION_DOTFILES=1
+fi
+
 # ===========================================================================
 # 2. Administrator password: asked once, then handed to sudo for the installs
 #    Homebrew and its installers call `sudo -A` when SUDO_ASKPASS is set, so they never prompt.
@@ -206,20 +212,15 @@ fi
 stop_askpass
 
 # ===========================================================================
-# 4. Dotfiles: a git clone of the dotfiles repo, pulled on every re-run, linked into ~ with stow.
-#    Your name, email and keys are written into this clone at the end: it's your copy.
+# 4. Dotfiles: a copy of the dotfiles repo in ~/dotfiles (made once, then yours), linked into ~
+#    with stow. Your name, email and keys are written into it at the end.
 # ===========================================================================
 log "Installing dotfiles"
 
-if [ -d "$DOTFILES_DIR" ] && [ ! -d "$DOTFILES_DIR/.git" ]; then
-  warn "$DOTFILES_DIR is not a git clone: moving it to $DOTFILES_DIR.bak"
-  rm -rf "$DOTFILES_DIR.bak" && mv "$DOTFILES_DIR" "$DOTFILES_DIR.bak"
-fi
-if [ -d "$DOTFILES_DIR/.git" ]; then
-  git -C "$DOTFILES_DIR" pull --ff-only \
-    || warn "Could not update $DOTFILES_DIR (it conflicts with your changes): using it as is."
-else
+NEW_DOTFILES=0
+if [ ! -d "$DOTFILES_DIR" ]; then
   git clone "$DOTFILES_REPO" "$DOTFILES_DIR"
+  NEW_DOTFILES=1
 fi
 
 # files in the way of the dotfiles go to the Trash (listed at the end)
@@ -229,7 +230,7 @@ while IFS= read -r rel; do
   if { [ -e "$HOME/$rel" ] || [ -L "$HOME/$rel" ]; } && [ ! "$HOME/$rel" -ef "$DOTFILES_DIR/$rel" ]; then
     trash "$HOME/$rel" && TRASHED="$TRASHED ~/$rel"
   fi
-done < <(git -C "$DOTFILES_DIR" ls-files)
+done < <(cd "$DOTFILES_DIR" && find . -type f ! -path './.git/*' | sed 's|^\./||')
 stow --no-folding --dir="$DOTFILES_DIR" --target="$HOME" .
 
 # ===========================================================================
@@ -553,6 +554,15 @@ if [ -n "$AUTH_PUB" ] && [ -n "$SIGN_PUB" ]; then
   printf '%s\n' "$AUTH_PUB" >"$DOTFILES_DIR/.ssh/public_keys/github_auth.pub"
 fi
 
+# a new copy is cut from the dotfiles repo: keep its history only if asked, never its remote
+if [ "$NEW_DOTFILES" = 1 ]; then
+  if [ "$VERSION_DOTFILES" = 1 ]; then
+    git -C "$DOTFILES_DIR" remote remove origin
+  else
+    rm -rf "$DOTFILES_DIR/.git"
+  fi
+fi
+
 # ===========================================================================
 # 12. Add the keys to the GitHub account (needs a GitHub login with key-admin scopes)
 # ===========================================================================
@@ -631,4 +641,4 @@ info "gh            GitHub from the terminal: PRs, issues, ..."
 info "zellij        split one terminal into panes and tabs"
 info "mise          install the tools a project pins in its mise.toml"
 
-log "Re-run this script any time to update the dotfiles or change your name, email or keys. You should probably log out and back in."
+log "Re-run this script any time to change your name, email or keys. You should probably log out and back in."

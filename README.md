@@ -8,9 +8,9 @@ Set up a freshly installed Mac with the following command:
 
 What it does:
 
-1. Asks up front for your name and email in order to configure git properly
+1. Asks up front for your name and email in order to configure git properly, and whether to track changes to your config files with git
 2. Installs all required tooling, and does very light macOS configuration (mostly adding said apps to the dock)
 3. Turns on Tailscale's "Block incoming connections" (shields up) for additional security
 4. Asks you to chose two SSH keys from 1Password: one to authenticate to GitHub, and one to sign commits
 
-Re-run it any time to pull updates.
+Re-run it any time to change your name, email or SSH keys.
