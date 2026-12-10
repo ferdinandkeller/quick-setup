@@ -290,7 +290,8 @@ defaults write com.apple.WindowManager StandardHideDesktopIcons -bool true
 defaults write com.apple.WindowManager HideDesktop -bool true
 defaults write com.apple.WindowManager EnableStandardClickToShowDesktop -bool true
 # View Options of the desktop (Cmd+J on it): no stacks, snap to grid, 64px icons, tight spacing.
-# Written exactly as Finder saves them when set by hand, so Finder reads them like its own.
+# Written exactly as Finder saves them when set by hand: Finder discards the whole block on its
+# next start if any key is missing (even the background color).
 defaults write com.apple.finder DesktopViewSettings -dict-add GroupBy -string "None"
 defaults write com.apple.finder DesktopViewSettings -dict-add IconViewSettings '<dict>
   <key>arrangeBy</key><string>grid</string>
@@ -303,6 +304,9 @@ defaults write com.apple.finder DesktopViewSettings -dict-add IconViewSettings '
   <key>showIconPreview</key><true/>
   <key>showItemInfo</key><false/>
   <key>backgroundType</key><integer>0</integer>
+  <key>backgroundColorRed</key><real>1</real>
+  <key>backgroundColorGreen</key><real>1</real>
+  <key>backgroundColorBlue</key><real>1</real>
   <key>viewOptionsVersion</key><integer>1</integer>
 </dict>'
 
@@ -385,6 +389,8 @@ open -a 1Password
 info "In 1Password: sign in, then Settings > Developer, turn on:"
 info "  - Use the SSH agent"
 info "  - Integrate with 1Password CLI"
+info "If it doesn't connect: System Settings > Privacy & Security > Files and Folders, and under"
+info "your terminal turn on \"Data shared by 1Password and affiliated apps\"."
 
 # ssh-add exits 2 when no agent answers, 1 when the agent has no keys yet (fine for a new hire)
 op_agent_running() { ssh-add -l >/dev/null 2>&1; [ $? -ne 2 ]; }
