@@ -430,11 +430,7 @@ wait_until "Waiting for the 1Password SSH agent..." op_agent_running || OP_READY
 if [ "$OP_READY" = 1 ] && [ "$CONFIGURE_GIT" = 1 ]; then
   wait_until "Waiting for the 1Password CLI integration..." op_cli_ready || OP_READY=0
 fi
-if [ "$OP_READY" = 0 ]; then
-  warn "Skipped 1Password. If it never connected: System Settings > Privacy & Security > Files and"
-  warn "Folders, under your terminal turn on \"Data shared by 1Password\", quit and reopen the terminal,"
-  warn "then re-run this script."
-fi
+[ "$OP_READY" = 1 ] || warn "Skipped 1Password: re-run this script once it's set up."
 
 # ===========================================================================
 # 10. Pick the two GitHub keys in 1Password: one to authenticate, one to sign commits
