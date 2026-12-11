@@ -609,9 +609,11 @@ if [ -n "$AUTH_PUB" ] || [ -n "$SIGN_PUB" ]; then
 fi
 
 # ===========================================================================
-# 13. yuzu-home (Yuzu only): cloned over SSH through 1Password's agent
+# 13. yuzu-home (Yuzu only): cloned over SSH through 1Password's agent, with the key the dotfiles'
+#     ~/.ssh/config names for GitHub (it offers servers no other key)
 # ===========================================================================
-if [ "$IS_YUZU" = 1 ] && [ "$OP_READY" = 1 ] && [ ! -d "$YUZU_HOME_DIR" ]; then
+if [ "$IS_YUZU" = 1 ] && [ "$OP_READY" = 1 ] && [ -f "$HOME/.ssh/public_keys/github_auth.pub" ] \
+  && [ ! -d "$YUZU_HOME_DIR" ]; then
   log "Cloning yuzu-home"
   # a new machine doesn't know GitHub's host key yet
   if GIT_SSH_COMMAND="ssh -o StrictHostKeyChecking=accept-new" \
@@ -631,7 +633,8 @@ if [ "$CONFIGURE_GIT" = 1 ]; then
   info "Auth:    ${AUTH_TITLE:-unchanged}"
   info "Signing: ${SIGN_TITLE:-off}"
 else
-  info "Git:     not configured: set your name, email and keys in ~/.config/git/identity and ~/.config/jj/conf.d/identity.toml"
+  info "Git:     not configured: set your name, email and keys in ~/.config/git/identity and ~/.config/jj/conf.d/identity.toml,"
+  info "         and put your GitHub public key in ~/.ssh/public_keys/github_auth.pub (SSH to GitHub needs it)"
 fi
 if [ -n "$TRASHED" ]; then
   warn "These files were in the way of the dotfiles and are now in the Trash (Cmd+Shift+. shows hidden files there):"
