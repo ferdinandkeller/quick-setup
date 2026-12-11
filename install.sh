@@ -3,9 +3,9 @@
 # Quick Setup: macOS developer environment
 #
 # Made for a freshly set up Mac. Asks a few questions up front, installs everything unattended
-# (including a copy of the dotfiles repo in ~/dotfiles, linked with stow), then, unless you configure
-# git yourself, writes your name, email and GitHub SSH keys (picked in 1Password) straight into that
-# copy: it's yours from then on.
+# (including a copy of the dotfiles repo in ~/dotfiles, linked with stow: it's yours from then on),
+# then, unless you configure git yourself, writes your name, email and GitHub SSH keys (picked in
+# 1Password) next to it, in files the dotfiles repo doesn't track.
 # Re-running is how you change your name, email or keys.
 #
 # Written for macOS's /bin/bash 3.2: no associative arrays, no ${var,,}, no mapfile.
@@ -120,17 +120,14 @@ if [ "$CONFIGURE_GIT" = 1 ]; then
   # (only ask git if the Command Line Tools exist: on a fresh Mac, /usr/bin/git pops up an install dialog)
   CURRENT_NAME="" CURRENT_EMAIL=""
   if xcode-select -p >/dev/null 2>&1 && [ -e "$HOME/.gitconfig" ]; then
-    CURRENT_NAME=$(git config --global user.name 2>/dev/null || true)
-    CURRENT_EMAIL=$(git config --global user.email 2>/dev/null || true)
+    CURRENT_NAME=$(git config --global --includes user.name 2>/dev/null || true)
+    CURRENT_EMAIL=$(git config --global --includes user.email 2>/dev/null || true)
   fi
 
   ask FULL_NAME "Full name" "$CURRENT_NAME" "John Doe"
 
   ask EMAIL "GitHub email" "$CURRENT_EMAIL" "john.doe@example.com"
 fi
-
-INSTALL_UMBRA=0
-ask_yn "Install a dark mode wallpaper manager?" y && INSTALL_UMBRA=1
 
 IS_YUZU=0
 ask_yn "Are you part of Yuzu?" y && IS_YUZU=1
@@ -204,25 +201,12 @@ brew install --cask \
   font-jetbrains-mono-nerd-font 1password 1password-cli ghostty visual-studio-code \
   docker-desktop google-chrome claude claude-code datagrip slack notion tailscale-app rex-app gcloud-cli utm
 
-# Umbra has no Homebrew cask: install the latest DMG from its Sparkle update feed
-if [ "$INSTALL_UMBRA" = 1 ] && [ ! -d /Applications/Umbra.app ]; then
-  log "Installing Umbra (dark mode wallpaper manager)"
-  UMBRA_TMP=$(mktemp -d)
-  UMBRA_URL=$(curl -fsSL https://replay-umbra-distribution.s3.amazonaws.com/changelog.xml \
-    | grep -oE 'url="[^"]+\.dmg"' | head -1 | cut -d'"' -f2)
-  curl -fsSL "$UMBRA_URL" -o "$UMBRA_TMP/Umbra.dmg"
-  hdiutil attach -nobrowse -readonly -mountpoint "$UMBRA_TMP/mnt" "$UMBRA_TMP/Umbra.dmg" -quiet
-  cp -R "$UMBRA_TMP/mnt/Umbra.app" /Applications/
-  hdiutil detach "$UMBRA_TMP/mnt" -quiet
-  rm -rf "$UMBRA_TMP"
-fi
-
 # nothing below needs admin rights: stop handing out the password
 stop_askpass
 
 # ===========================================================================
 # 4. Dotfiles: a copy of the dotfiles repo in ~/dotfiles (made once, then yours), linked into ~
-#    with stow. Your name, email and keys are written into it at the end.
+#    with stow. It holds no name, email or keys: those are written next to it at the end.
 # ===========================================================================
 log "Installing dotfiles"
 
@@ -234,18 +218,6 @@ if [ ! -d "$DOTFILES_DIR" ]; then
     git -C "$DOTFILES_DIR" remote remove origin
   else
     rm -rf "$DOTFILES_DIR/.git"
-  fi
-
-  # configuring git yourself: drop the dotfiles owner's identity, signing and 1Password keys,
-  # before stow links them (without agent.toml, 1Password's agent offers all your personal keys)
-  if [ "$CONFIGURE_GIT" = 0 ]; then
-    git config --file "$DOTFILES_DIR/.gitconfig" --remove-section user
-    git config --file "$DOTFILES_DIR/.gitconfig" --unset commit.gpgsign
-    git config --file "$DOTFILES_DIR/.gitconfig" --unset tag.gpgsign
-    for key in user.name user.email signing.behavior signing.backend signing.key; do
-      JJ_CONFIG="$DOTFILES_DIR/.config/jj/config.toml" jj config unset --user "$key"
-    done
-    rm -f "$DOTFILES_DIR/.config/1Password/ssh/agent.toml"
   fi
 fi
 
@@ -389,12 +361,13 @@ defaults write com.apple.desktopservices DSDontWriteUSBStores -bool true
 
 killall Dock Finder SystemUIServer 2>/dev/null
 
-# launch Umbra once so it lives in the menu bar, ready to pick wallpapers
-[ "$INSTALL_UMBRA" = 1 ] && open -a Umbra
-
 # Chrome as default browser: macOS always asks to confirm this, in a dialog
 open -a "Google Chrome" --args --make-default-browser
 info "If macOS asks, confirm Chrome as your default browser."
+
+# Umbra has no Homebrew cask: leave it to its own page, where macOS checks the download as usual
+open -a "Google Chrome" "https://replay.software/umbra"
+info "Optional: Umbra, opened in Chrome, sets a different wallpaper for light and dark mode."
 
 # ===========================================================================
 # 8. Tailscale: block incoming connections. Its CLI only answers once the app runs and macOS
@@ -539,39 +512,47 @@ if [ "$OP_READY" = 1 ] && [ "$CONFIGURE_GIT" = 1 ]; then
 fi
 
 # ===========================================================================
-# 11. Write your name, email and keys straight into the dotfiles clone (linked into ~)
+# 11. Write your name, email and keys next to the dotfiles, in files the dotfiles repo doesn't
+#     track, so pulling it never conflicts with them
 # ===========================================================================
 if [ "$CONFIGURE_GIT" = 1 ]; then
   log "Configuring git and 1Password for $FULL_NAME"
 
-  GITCONFIG="$DOTFILES_DIR/.gitconfig"
+  # included by the dotfiles' .gitconfig
+  GIT_IDENTITY="$HOME/.config/git/identity"
   # the dotfiles also configure jj, a git-compatible tool: keep its identity in sync with git's
-  export JJ_CONFIG="$DOTFILES_DIR/.config/jj/config.toml"  # `jj config set --user` writes there
+  export JJ_CONFIG="$HOME/.config/jj/conf.d/identity.toml"  # `jj config set --user` writes there
+  mkdir -p "$(dirname "$GIT_IDENTITY")" "$(dirname "$JJ_CONFIG")"
+  # rewritten from scratch, so a re-run leaves no old key behind
+  rm -f "$GIT_IDENTITY" "$JJ_CONFIG"
 
-  git config --file "$GITCONFIG" user.name "$FULL_NAME"
-  git config --file "$GITCONFIG" user.email "$EMAIL"
+  git config --file "$GIT_IDENTITY" user.name "$FULL_NAME"
+  git config --file "$GIT_IDENTITY" user.email "$EMAIL"
   jj config set --user user.name "$FULL_NAME"
   jj config set --user user.email "$EMAIL"
 
   if [ -n "$SIGN_PUB" ]; then
-    git config --file "$GITCONFIG" user.signingkey "$SIGN_PUB"
-    git config --file "$GITCONFIG" commit.gpgsign true
-    git config --file "$GITCONFIG" tag.gpgsign true
+    git config --file "$GIT_IDENTITY" user.signingkey "$SIGN_PUB"
+    git config --file "$GIT_IDENTITY" commit.gpgsign true
+    git config --file "$GIT_IDENTITY" tag.gpgsign true
     jj config set --user signing.behavior own
     jj config set --user signing.backend ssh
     jj config set --user signing.key "$SIGN_PUB"
   else
-    # no key picked: turn signing off rather than sign with the dotfiles owner's key
-    git config --file "$GITCONFIG" --unset user.signingkey
-    git config --file "$GITCONFIG" commit.gpgsign false
-    git config --file "$GITCONFIG" tag.gpgsign false
-    jj config unset --user signing.key 2>/dev/null
+    # no key picked: signing off, even if an older dotfiles copy turns it on
+    git config --file "$GIT_IDENTITY" commit.gpgsign false
+    git config --file "$GIT_IDENTITY" tag.gpgsign false
     jj config set --user signing.behavior drop
   fi
   unset JJ_CONFIG
 
   # 1Password agent: the GitHub keys first (servers stop after a few tries), then every other key
   if [ -n "$AUTH_PUB" ] && [ -n "$SIGN_PUB" ]; then
+    AGENT_TOML="$HOME/.config/1Password/ssh/agent.toml"
+    AUTH_PUB_FILE="$HOME/.ssh/public_keys/github_auth.pub"  # the dotfiles' ~/.ssh/config uses it for GitHub
+    mkdir -p "$(dirname "$AGENT_TOML")" "$(dirname "$AUTH_PUB_FILE")"
+    # older dotfiles linked these two from the copy: replace the links with files
+    rm -f "$AGENT_TOML" "$AUTH_PUB_FILE"
     {
       echo "[[ssh-keys]]"
       echo "item = \"$AUTH_ID\" # auth key"
@@ -586,19 +567,18 @@ if [ "$CONFIGURE_GIT" = 1 ]; then
         echo "[[ssh-keys]]"
         echo "account = $(toml_str "$(op_account_name "$acc")")"
       done
-    } >"$DOTFILES_DIR/.config/1Password/ssh/agent.toml"
-    printf '%s\n' "$AUTH_PUB" >"$DOTFILES_DIR/.ssh/public_keys/github_auth.pub"
-    # link agent.toml if it's new: a copy made when you chose to configure git yourself has none
-    stow --no-folding --dir="$DOTFILES_DIR" --target="$HOME" .
+    } >"$AGENT_TOML"
+    printf '%s\n' "$AUTH_PUB" >"$AUTH_PUB_FILE"
   fi
 fi
 
 # ===========================================================================
-# 12. Add the keys to the GitHub account (needs a GitHub login with key-admin scopes)
+# 12. Add the keys to the GitHub account (needs a GitHub login that can list and add keys)
 # ===========================================================================
 if [ -n "$AUTH_PUB" ] || [ -n "$SIGN_PUB" ]; then
   if ask_yn "Add these keys to your GitHub account now? (opens github.com to sign in)" y; then
-    GH_SCOPES="admin:public_key,admin:ssh_signing_key"
+    # write: lists and adds keys, unlike admin: it can't delete them
+    GH_SCOPES="write:public_key,write:ssh_signing_key"
     if gh auth status --hostname github.com >/dev/null 2>&1; then
       gh auth refresh --hostname github.com --scopes "$GH_SCOPES" <"$TTY"
     else
@@ -609,7 +589,8 @@ if [ -n "$AUTH_PUB" ] || [ -n "$SIGN_PUB" ]; then
     gh_add_key() {
       local pub=$1 type=$2 endpoint=$3 title=$4 tmp
       [ -z "$pub" ] && return 0
-      if gh api "$endpoint" --jq '.[].key' 2>/dev/null | grep -qF "$(printf '%s' "$pub" | cut -d' ' -f1,2)"; then
+      # grep without -q reads all of gh's output: exiting early could fail gh, and the pipe with it
+      if gh api --paginate "$endpoint" --jq '.[].key' 2>/dev/null | grep -F "$(printf '%s' "$pub" | cut -d' ' -f1,2)" >/dev/null; then
         info "GitHub already has your $type key."
         return 0
       fi
@@ -650,7 +631,7 @@ if [ "$CONFIGURE_GIT" = 1 ]; then
   info "Auth:    ${AUTH_TITLE:-unchanged}"
   info "Signing: ${SIGN_TITLE:-off}"
 else
-  info "Git:     not configured: set your name, email and keys in ~/.gitconfig and ~/.config/jj/config.toml"
+  info "Git:     not configured: set your name, email and keys in ~/.config/git/identity and ~/.config/jj/conf.d/identity.toml"
 fi
 if [ -n "$TRASHED" ]; then
   warn "These files were in the way of the dotfiles and are now in the Trash (Cmd+Shift+. shows hidden files there):"
