@@ -3,8 +3,9 @@
 # Quick Setup: macOS developer environment
 #
 # Made for a freshly set up Mac. Asks a few questions up front, installs everything unattended
-# (including a copy of the dotfiles repo in ~/dotfiles, linked with stow), then writes your name,
-# email and GitHub SSH keys (picked in 1Password) straight into that copy: it's yours from then on.
+# (including a copy of the dotfiles repo in ~/dotfiles, linked with stow), then, unless you configure
+# git yourself, writes your name, email and GitHub SSH keys (picked in 1Password) straight into that
+# copy: it's yours from then on.
 # Re-running is how you change your name, email or keys.
 #
 # Written for macOS's /bin/bash 3.2: no associative arrays, no ${var,,}, no mapfile.
@@ -111,17 +112,25 @@ toml_str() { printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\
 # ===========================================================================
 log "A few questions first"
 
-# if git is already set up on this Mac, offer its name and email as the defaults.
-# (only ask git if the Command Line Tools exist: on a fresh Mac, /usr/bin/git pops up an install dialog)
-CURRENT_NAME="" CURRENT_EMAIL=""
-if xcode-select -p >/dev/null 2>&1 && [ -e "$HOME/.gitconfig" ]; then
-  CURRENT_NAME=$(git config --global user.name 2>/dev/null || true)
-  CURRENT_EMAIL=$(git config --global user.email 2>/dev/null || true)
+CONFIGURE_GIT=0 FULL_NAME="" EMAIL=""
+ask_yn "Configure git for you: name, email and GitHub SSH keys from 1Password? (strongly recommended)" y && CONFIGURE_GIT=1
+
+if [ "$CONFIGURE_GIT" = 1 ]; then
+  # if git is already set up on this Mac, offer its name and email as the defaults.
+  # (only ask git if the Command Line Tools exist: on a fresh Mac, /usr/bin/git pops up an install dialog)
+  CURRENT_NAME="" CURRENT_EMAIL=""
+  if xcode-select -p >/dev/null 2>&1 && [ -e "$HOME/.gitconfig" ]; then
+    CURRENT_NAME=$(git config --global user.name 2>/dev/null || true)
+    CURRENT_EMAIL=$(git config --global user.email 2>/dev/null || true)
+  fi
+
+  ask FULL_NAME "Full name" "$CURRENT_NAME" "John Doe"
+
+  ask EMAIL "GitHub email" "$CURRENT_EMAIL" "john.doe@example.com"
 fi
 
-ask FULL_NAME "Full name" "$CURRENT_NAME" "John Doe"
-
-ask EMAIL "GitHub email" "$CURRENT_EMAIL" "john.doe@example.com"
+INSTALL_UMBRA=0
+ask_yn "Install a dark mode wallpaper manager?" y && INSTALL_UMBRA=1
 
 IS_YUZU=0
 ask_yn "Are you part of Yuzu?" y && IS_YUZU=1
@@ -170,7 +179,7 @@ stop_askpass() {
 trap stop_askpass EXIT
 trap 'exit 130' INT TERM HUP
 
-log "Thanks, $FULL_NAME. Installing everything now: no more questions until the end."
+log "Thanks${FULL_NAME:+, $FULL_NAME}. Installing everything now: no more questions until the end."
 
 # ===========================================================================
 # 3. Homebrew and apps
@@ -196,8 +205,8 @@ brew install --cask \
   docker-desktop google-chrome claude claude-code datagrip slack notion tailscale-app rex-app gcloud-cli utm
 
 # Umbra has no Homebrew cask: install the latest DMG from its Sparkle update feed
-log "Installing Umbra"
-if [ ! -d /Applications/Umbra.app ]; then
+if [ "$INSTALL_UMBRA" = 1 ] && [ ! -d /Applications/Umbra.app ]; then
+  log "Installing Umbra (dark mode wallpaper manager)"
   UMBRA_TMP=$(mktemp -d)
   UMBRA_URL=$(curl -fsSL https://replay-umbra-distribution.s3.amazonaws.com/changelog.xml \
     | grep -oE 'url="[^"]+\.dmg"' | head -1 | cut -d'"' -f2)
@@ -217,10 +226,27 @@ stop_askpass
 # ===========================================================================
 log "Installing dotfiles"
 
-NEW_DOTFILES=0
 if [ ! -d "$DOTFILES_DIR" ]; then
   git clone "$DOTFILES_REPO" "$DOTFILES_DIR"
-  NEW_DOTFILES=1
+
+  # a new copy is cut from the dotfiles repo: keep its history only if asked, never its remote
+  if [ "$VERSION_DOTFILES" = 1 ]; then
+    git -C "$DOTFILES_DIR" remote remove origin
+  else
+    rm -rf "$DOTFILES_DIR/.git"
+  fi
+
+  # configuring git yourself: drop the dotfiles owner's identity, signing and 1Password keys,
+  # before stow links them (without agent.toml, 1Password's agent offers all your personal keys)
+  if [ "$CONFIGURE_GIT" = 0 ]; then
+    git config --file "$DOTFILES_DIR/.gitconfig" --remove-section user
+    git config --file "$DOTFILES_DIR/.gitconfig" --unset commit.gpgsign
+    git config --file "$DOTFILES_DIR/.gitconfig" --unset tag.gpgsign
+    for key in user.name user.email signing.behavior signing.backend signing.key; do
+      JJ_CONFIG="$DOTFILES_DIR/.config/jj/config.toml" jj config unset --user "$key"
+    done
+    rm -f "$DOTFILES_DIR/.config/1Password/ssh/agent.toml"
+  fi
 fi
 
 # files in the way of the dotfiles go to the Trash (listed at the end)
@@ -364,7 +390,7 @@ defaults write com.apple.desktopservices DSDontWriteUSBStores -bool true
 killall Dock Finder SystemUIServer 2>/dev/null
 
 # launch Umbra once so it lives in the menu bar, ready to pick wallpapers
-open -a Umbra
+[ "$INSTALL_UMBRA" = 1 ] && open -a Umbra
 
 # Chrome as default browser: macOS always asks to confirm this, in a dialog
 open -a "Google Chrome" --args --make-default-browser
@@ -385,23 +411,30 @@ wait_until "Waiting for Tailscale..." "$TAILSCALE" set --shields-up=true \
 # ===========================================================================
 log "Connecting 1Password"
 export SSH_AUTH_SOCK="$OP_AGENT_SOCK"
+# op finds out whether the CLI integration is on by reading 1Password's settings file, which macOS
+# hides from the terminal until it is granted "Data shared by 1Password", and then only once the
+# terminal restarts. This tells op directly, so it never reads that file.
+export OP_BIOMETRIC_UNLOCK_ENABLED=true
 open -a 1Password
 info "In 1Password: sign in, then Settings > Developer, turn on:"
 info "  - Use the SSH agent"
-info "  - Integrate with 1Password CLI"
-info "If it doesn't connect: System Settings > Privacy & Security > Files and Folders, and under"
-info "your terminal turn on \"Data shared by 1Password and affiliated apps\"."
+[ "$CONFIGURE_GIT" = 1 ] && info "  - Integrate with 1Password CLI"
 
 # ssh-add exits 2 when no agent answers, 1 when the agent has no keys yet (fine for a new hire)
 op_agent_running() { ssh-add -l >/dev/null 2>&1; [ $? -ne 2 ]; }
 op_cli_ready() { op account list --format=json 2>/dev/null | jq -e 'length > 0' >/dev/null; }
 
+# the CLI is only needed to pick the GitHub keys
 OP_READY=1
 wait_until "Waiting for the 1Password SSH agent..." op_agent_running || OP_READY=0
-if [ "$OP_READY" = 1 ]; then
+if [ "$OP_READY" = 1 ] && [ "$CONFIGURE_GIT" = 1 ]; then
   wait_until "Waiting for the 1Password CLI integration..." op_cli_ready || OP_READY=0
 fi
-[ "$OP_READY" = 1 ] || warn "Skipped 1Password: commit signing stays off until you re-run this script to pick your keys."
+if [ "$OP_READY" = 0 ]; then
+  warn "Skipped 1Password. If it never connected: System Settings > Privacy & Security > Files and"
+  warn "Folders, under your terminal turn on \"Data shared by 1Password\", quit and reopen the terminal,"
+  warn "then re-run this script."
+fi
 
 # ===========================================================================
 # 10. Pick the two GitHub keys in 1Password: one to authenticate, one to sign commits
@@ -409,7 +442,7 @@ fi
 AUTH_ID="" AUTH_ACC="" AUTH_TITLE="" AUTH_PUB=""
 SIGN_ID="" SIGN_ACC="" SIGN_TITLE="" SIGN_PUB=""
 
-if [ "$OP_READY" = 1 ]; then
+if [ "$OP_READY" = 1 ] && [ "$CONFIGURE_GIT" = 1 ]; then
   log "Choosing your GitHub SSH keys"
   info "1Password may ask you to approve the CLI (Touch ID)."
   OP_ACCOUNTS=$(op account list --format=json)
@@ -512,60 +545,55 @@ fi
 # ===========================================================================
 # 11. Write your name, email and keys straight into the dotfiles clone (linked into ~)
 # ===========================================================================
-log "Configuring git and 1Password for $FULL_NAME"
+if [ "$CONFIGURE_GIT" = 1 ]; then
+  log "Configuring git and 1Password for $FULL_NAME"
 
-GITCONFIG="$DOTFILES_DIR/.gitconfig"
-# the dotfiles also configure jj, a git-compatible tool: keep its identity in sync with git's
-export JJ_CONFIG="$DOTFILES_DIR/.config/jj/config.toml"  # `jj config set --user` writes there
+  GITCONFIG="$DOTFILES_DIR/.gitconfig"
+  # the dotfiles also configure jj, a git-compatible tool: keep its identity in sync with git's
+  export JJ_CONFIG="$DOTFILES_DIR/.config/jj/config.toml"  # `jj config set --user` writes there
 
-git config --file "$GITCONFIG" user.name "$FULL_NAME"
-git config --file "$GITCONFIG" user.email "$EMAIL"
-jj config set --user user.name "$FULL_NAME"
-jj config set --user user.email "$EMAIL"
+  git config --file "$GITCONFIG" user.name "$FULL_NAME"
+  git config --file "$GITCONFIG" user.email "$EMAIL"
+  jj config set --user user.name "$FULL_NAME"
+  jj config set --user user.email "$EMAIL"
 
-if [ -n "$SIGN_PUB" ]; then
-  git config --file "$GITCONFIG" user.signingkey "$SIGN_PUB"
-  git config --file "$GITCONFIG" commit.gpgsign true
-  git config --file "$GITCONFIG" tag.gpgsign true
-  jj config set --user signing.behavior own
-  jj config set --user signing.backend ssh
-  jj config set --user signing.key "$SIGN_PUB"
-else
-  # no key picked: turn signing off rather than sign with the dotfiles owner's key
-  git config --file "$GITCONFIG" --unset user.signingkey
-  git config --file "$GITCONFIG" commit.gpgsign false
-  git config --file "$GITCONFIG" tag.gpgsign false
-  jj config unset --user signing.key 2>/dev/null
-  jj config set --user signing.behavior drop
-fi
-unset JJ_CONFIG
+  if [ -n "$SIGN_PUB" ]; then
+    git config --file "$GITCONFIG" user.signingkey "$SIGN_PUB"
+    git config --file "$GITCONFIG" commit.gpgsign true
+    git config --file "$GITCONFIG" tag.gpgsign true
+    jj config set --user signing.behavior own
+    jj config set --user signing.backend ssh
+    jj config set --user signing.key "$SIGN_PUB"
+  else
+    # no key picked: turn signing off rather than sign with the dotfiles owner's key
+    git config --file "$GITCONFIG" --unset user.signingkey
+    git config --file "$GITCONFIG" commit.gpgsign false
+    git config --file "$GITCONFIG" tag.gpgsign false
+    jj config unset --user signing.key 2>/dev/null
+    jj config set --user signing.behavior drop
+  fi
+  unset JJ_CONFIG
 
-# 1Password agent: the GitHub keys first (servers stop after a few tries), then every other key
-if [ -n "$AUTH_PUB" ] && [ -n "$SIGN_PUB" ]; then
-  {
-    echo "[[ssh-keys]]"
-    echo "item = \"$AUTH_ID\" # auth key"
-    echo "account = $(toml_str "$(op_account_name "$AUTH_ACC")")"
-    echo
-    echo "[[ssh-keys]]"
-    echo "item = \"$SIGN_ID\" # signing key"
-    echo "account = $(toml_str "$(op_account_name "$SIGN_ACC")")"
-    # the account holding the auth key first, then the others
-    for acc in "$AUTH_ACC" $(jq -r --arg a "$AUTH_ACC" '.[] | select(.account_uuid != $a) | .account_uuid' <<<"$OP_ACCOUNTS"); do
+  # 1Password agent: the GitHub keys first (servers stop after a few tries), then every other key
+  if [ -n "$AUTH_PUB" ] && [ -n "$SIGN_PUB" ]; then
+    {
+      echo "[[ssh-keys]]"
+      echo "item = \"$AUTH_ID\" # auth key"
+      echo "account = $(toml_str "$(op_account_name "$AUTH_ACC")")"
       echo
       echo "[[ssh-keys]]"
-      echo "account = $(toml_str "$(op_account_name "$acc")")"
-    done
-  } >"$DOTFILES_DIR/.config/1Password/ssh/agent.toml"
-  printf '%s\n' "$AUTH_PUB" >"$DOTFILES_DIR/.ssh/public_keys/github_auth.pub"
-fi
-
-# a new copy is cut from the dotfiles repo: keep its history only if asked, never its remote
-if [ "$NEW_DOTFILES" = 1 ]; then
-  if [ "$VERSION_DOTFILES" = 1 ]; then
-    git -C "$DOTFILES_DIR" remote remove origin
-  else
-    rm -rf "$DOTFILES_DIR/.git"
+      echo "item = \"$SIGN_ID\" # signing key"
+      echo "account = $(toml_str "$(op_account_name "$SIGN_ACC")")"
+      # the account holding the auth key first, then the others
+      for acc in "$AUTH_ACC" $(jq -r --arg a "$AUTH_ACC" '.[] | select(.account_uuid != $a) | .account_uuid' <<<"$OP_ACCOUNTS"); do
+        echo
+        echo "[[ssh-keys]]"
+        echo "account = $(toml_str "$(op_account_name "$acc")")"
+      done
+    } >"$DOTFILES_DIR/.config/1Password/ssh/agent.toml"
+    printf '%s\n' "$AUTH_PUB" >"$DOTFILES_DIR/.ssh/public_keys/github_auth.pub"
+    # link agent.toml if it's new: a copy made when you chose to configure git yourself has none
+    stow --no-folding --dir="$DOTFILES_DIR" --target="$HOME" .
   fi
 fi
 
@@ -621,9 +649,13 @@ fi
 # Summary
 # ===========================================================================
 log "Done!"
-info "Name:    $FULL_NAME <$EMAIL>"
-info "Auth:    ${AUTH_TITLE:-unchanged}"
-info "Signing: ${SIGN_TITLE:-off}"
+if [ "$CONFIGURE_GIT" = 1 ]; then
+  info "Name:    $FULL_NAME <$EMAIL>"
+  info "Auth:    ${AUTH_TITLE:-unchanged}"
+  info "Signing: ${SIGN_TITLE:-off}"
+else
+  info "Git:     not configured: set your name, email and keys in ~/.gitconfig and ~/.config/jj/config.toml"
+fi
 if [ -n "$TRASHED" ]; then
   warn "These files were in the way of the dotfiles and are now in the Trash (Cmd+Shift+. shows hidden files there):"
   for f in $TRASHED; do info "  $f"; done
