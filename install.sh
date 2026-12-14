@@ -14,9 +14,6 @@ set -uo pipefail
 DOTFILES_REPO="https://github.com/ferdinandkeller/dotfiles.git"
 DOTFILES_DIR="$HOME/dotfiles"
 
-YUZU_HOME_REPO="git@github.com:yuzu-hr/yuzu-home.git"
-YUZU_HOME_DIR="$HOME/Documents/yuzu-home"
-
 OP_AGENT_SOCK="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
 TAILSCALE="/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 # 1Password vaults that belong to one person (the default vault of personal and business accounts)
@@ -128,9 +125,6 @@ if [ "$CONFIGURE_GIT" = 1 ]; then
 
   ask EMAIL "GitHub email" "$CURRENT_EMAIL" "john.doe@example.com"
 fi
-
-IS_YUZU=0
-ask_yn "Are you part of Yuzu?" y && IS_YUZU=1
 
 # only for a new copy of the dotfiles: an existing ~/dotfiles is left as it is
 VERSION_DOTFILES=0
@@ -605,22 +599,6 @@ if [ -n "$AUTH_PUB" ] || [ -n "$SIGN_PUB" ]; then
     }
     gh_add_key "$AUTH_PUB" authentication user/keys "1Password: $AUTH_TITLE"
     gh_add_key "$SIGN_PUB" signing user/ssh_signing_keys "1Password: $SIGN_TITLE"
-  fi
-fi
-
-# ===========================================================================
-# 13. yuzu-home (Yuzu only): cloned over SSH through 1Password's agent, with the key the dotfiles'
-#     ~/.ssh/config names for GitHub (it offers servers no other key)
-# ===========================================================================
-if [ "$IS_YUZU" = 1 ] && [ "$OP_READY" = 1 ] && [ -f "$HOME/.ssh/public_keys/github_auth.pub" ] \
-  && [ ! -d "$YUZU_HOME_DIR" ]; then
-  log "Cloning yuzu-home"
-  # a new machine doesn't know GitHub's host key yet
-  if GIT_SSH_COMMAND="ssh -o StrictHostKeyChecking=accept-new" \
-    git clone "$YUZU_HOME_REPO" "$YUZU_HOME_DIR"; then
-    (cd "$YUZU_HOME_DIR" && mise trust && mise install --locked)
-  else
-    warn "Clone failed: check that your authentication key is on GitHub and that you have access to yuzu-hr."
   fi
 fi
 
